@@ -1,0 +1,6 @@
+{
+  "name": "MOANA AI",
+  "description": "Intelligent bilingual Hindi and English personal AI assistant for education, technology, science, general knowledge, images, and documents.",
+  "requestFramePermissions": ["microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

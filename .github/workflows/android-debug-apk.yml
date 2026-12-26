@@ -1,0 +1,113 @@
+name: Build MOANA AI Debug APK
+
+# Runs only when manually triggered from GitHub (web or Android mobile app)
+# so free GitHub Actions minutes are preserved and nothing is auto-published.
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Optional hosted HTTPS backend URL (leave empty to build with placeholder)"
+        required: false
+        default: ""
+        type: string
+
+# Least-privilege token: read-only access, never pushes or creates releases.
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      # Safe public frontend URL only (empty until your backend is hosted).
+      # NEVER add GEMINI_API_KEY here or in GitHub frontend/APK builds.
+      VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || '' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Java JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK 36 components
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Validate VITE_API_BASE_URL placeholder
+        shell: bash
+        run: |
+          if [ -n "$VITE_API_BASE_URL" ]; then
+            case "$VITE_API_BASE_URL" in
+              https://*|http://*)
+                echo "Using configured public backend URL (scheme validated)."
+                ;;
+              *)
+                echo "::error::VITE_API_BASE_URL must be empty or start with https:// or http://"
+                exit 1
+                ;;
+            esac
+          else
+            echo "VITE_API_BASE_URL is empty (placeholder mode). Offline/local features work; live AI calls will require a hosted backend URL in a later build."
+          fi
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: TypeScript check (npm run lint)
+        run: npm run lint
+
+      - name: Build web assets (npm run build)
+        run: npm run build
+
+      - name: Verify no API keys leaked into frontend bundle
+        shell: bash
+        run: |
+          if grep -rnIE "GEMINI_API_KEY|VITE_GEMINI|AIza[0-9A-Za-z_-]{30,}" src index.html dist capacitor.config.ts android/app/src 2>/dev/null \
+            | grep -v "Never put GEMINI_API_KEY"; then
+            echo "::error::Potential secret or GEMINI_API_KEY reference detected in frontend/APK files!"
+            exit 1
+          fi
+          echo "Security check passed: no API keys found in frontend or Android sources."
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Build unsigned/debug APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moana-ai-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
